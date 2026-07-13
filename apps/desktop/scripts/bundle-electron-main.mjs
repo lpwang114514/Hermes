@@ -12,7 +12,7 @@
 import { build } from 'esbuild'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = resolve(here, '..')
@@ -25,15 +25,28 @@ const preloadEntry = resolve(root, 'electron/preload.ts')
 const preloadOut = resolve(distDir, 'electron-preload.js')
 
 const external = ['electron', 'node-pty', 'fs']
-// Production bundles bake packaged=true so unpackaged `electron .` still
-// behaves like a packaged build. Dev bundles (`--dev`) leave the env alone
-// so HERMES_DESKTOP_DEV_SERVER / source-tree resolution keep working.
 const isDev = process.argv.includes('--dev')
 const define = isDev
   ? {}
   : { 'process.env.HERMES_DESKTOP_IS_PACKAGED': JSON.stringify(true) }
 
-// Bundle main.ts → dist/electron-main.mjs
+function fixElectronImports(filePath) {
+  let content = readFileSync(filePath, 'utf8')
+  content = content.replace(
+    /import\s*\{([^}]*)\}\s*from\s*['"]electron['"];?/g,
+    (match, imports) => {
+      const vars = imports
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((s) => s.replace(/\s+as\s+/, ':'))
+        .join(', ')
+      return `const { ${vars} } = require('electron');`
+    }
+  )
+  writeFileSync(filePath, content)
+}
+
 await build({
   entryPoints: [mainEntry],
   bundle: true,
@@ -49,8 +62,8 @@ await build({
   logLevel: 'info',
 })
 console.log(`bundled ${mainOut}${isDev ? ' (dev)' : ''}`)
+fixElectronImports(mainOut)
 
-// Bundle preload.ts → dist/electron-preload.js
 await build({
   entryPoints: [preloadEntry],
   bundle: true,
